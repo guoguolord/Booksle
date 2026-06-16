@@ -1,0 +1,6 @@
+{
+  "name": "Digital Sanctuary",
+  "description": "Your scholarly digital library and book nest. Manage currently reading progress, full collection shelves, reading status, wishlist, and physical book storage locations in a warm, minimalist space.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
