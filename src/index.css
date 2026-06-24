@@ -1,11 +1,12 @@
-@import url('https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;0,8..60,700;1,8..60,400&display=swap');
+@import './assets/fonts/fonts.css';
 @import "tailwindcss";
 
 @theme {
   --font-sans: "Hanken Grotesk", ui-sans-serif, system-ui, sans-serif;
   --font-serif: "Source Serif 4", ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
-  
+
   --color-primary: #ffffff;
+  --color-on-primary: #0a0a0b;
   --color-primary-container: #1b1b1f;
   --color-on-primary-container: #d97706;
   --color-on-primary-fixed-variant: #f59e0b;
@@ -48,6 +49,62 @@
   --color-background: #0a0a0b;
   --color-on-background: #f3f4f6;
   --color-surface-variant: #141417;
+
+  /* Translucent chrome surfaces (header / bottom nav) — defined as full tokens
+     so themes can override the resolved color (avoids Tailwind v4 /90 hardcoded fallback). */
+  --color-header-bg: rgb(10 10 11 / 0.9);
+  --color-nav-bg: rgb(15 15 18 / 0.9);
+}
+
+/* Light theme — warm cream (米白) */
+[data-theme='light'] {
+  --color-primary: #2e2a22;
+  --color-on-primary: #fffdf7;
+  --color-primary-container: #fde8c4;
+  --color-on-primary-container: #b45309;
+  --color-on-primary-fixed-variant: #b45309;
+  --color-primary-fixed: #fbbf24;
+  --color-primary-fixed-dim: #d97706;
+  --color-on-primary-fixed: #2e2a22;
+
+  --color-secondary: #d97706;
+  --color-on-secondary: #fffdf7;
+  --color-secondary-container: #fde8c4;
+  --color-on-secondary-container: #b45309;
+  --color-secondary-fixed: #f6f0e2;
+  --color-secondary-fixed-dim: #d97706;
+  --color-on-secondary-fixed: #2e2a22;
+  --color-on-secondary-fixed-variant: #d97706;
+
+  --color-surface: #faf6ec;
+  --color-surface-dim: #f3eddf;
+  --color-surface-bright: #fffdf7;
+  --color-surface-container-lowest: #fdfaf2;
+  --color-surface-container-low: #f6f0e2;
+  --color-surface-container: #f0e9d8;
+  --color-surface-container-high: #e8e0cc;
+  --color-surface-container-highest: #e0d6bd;
+
+  --color-on-surface: #2e2a22;
+  --color-on-surface-variant: #6f6453;
+  --color-inverse-surface: #2e2a22;
+  --color-inverse-on-surface: #faf6ec;
+
+  --color-outline: #a89878;
+  --color-outline-variant: #d9cdb5;
+  --color-surface-tint: #d97706;
+
+  --color-error: #dc2626;
+  --color-on-error: #ffffff;
+  --color-error-container: #fee2e2;
+  --color-on-error-container: #991b1b;
+
+  --color-background: #faf6ec;
+  --color-on-background: #2e2a22;
+  --color-surface-variant: #f0e9d8;
+
+  --color-header-bg: rgb(250 246 236 / 0.9);
+  --color-nav-bg: rgb(246 240 226 / 0.9);
 }
 
 @layer base {
@@ -80,5 +137,21 @@
 }
 ::-webkit-scrollbar-thumb:hover {
   background: var(--color-outline-variant);
+}
+
+/* Bottom Sheet Slide Up Animation */
+@keyframes slideUp {
+  from {
+    transform: translateY(100%);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.animate-slideUp {
+  animation: slideUp 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 }
 

@@ -1,0 +1,14 @@
+/* Local (offline) fonts — Hanken Grotesk & Source Serif 4 */
+/* Import only the latin-subset weights used by the app design */
+
+/* Hanken Grotesk — sans-serif headings/body */
+@import '@fontsource/hanken-grotesk/latin-400.css';
+@import '@fontsource/hanken-grotesk/latin-500.css';
+@import '@fontsource/hanken-grotesk/latin-600.css';
+@import '@fontsource/hanken-grotesk/latin-700.css';
+
+/* Source Serif 4 — serif reading/display */
+@import '@fontsource/source-serif-4/latin-400.css';
+@import '@fontsource/source-serif-4/latin-600.css';
+@import '@fontsource/source-serif-4/latin-700.css';
+@import '@fontsource/source-serif-4/latin-400-italic.css';

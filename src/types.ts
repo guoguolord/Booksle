@@ -31,19 +31,22 @@ export interface StorageLocation {
   bookCount: number;
 }
 
-// Preset images from HTML file
+// Local cover images (bundled with app)
+const getCoverUrl = (name: string): string =>
+  new URL(`./assets/covers/${name}.jpg`, import.meta.url).href;
+
 export const COVERS = {
-  walden: 'https://lh3.googleusercontent.com/aida-public/AB6AXuA3laTrGZpDgwkRKPJulNpc5uPllelY_A1ao3HRFiHOncpyK7ZBGePDIzZSwrCHTZSsBfjV-8LNywzw4DMpsmPUHDmIyUt4tEN4E4uBlUxgAKZhFYul1OTbiLXwN9ODd6ovEw-jScsFS_N9v_kQMwfCBtNWRJeliYdOdDgRH18XHGgVkMoigoVfAGU3VLIy3tdQTVyOr6Qn1uOEWJfCW2eNuQMQcx3ZHfBFxMdTEn0UBIaI6rl9cWsrDDInHRNB5Ao9G5aZKdwI',
-  meditations: 'https://lh3.googleusercontent.com/aida-public/AB6AXuDW3fVhqfiHWzHgt8DAY-h8JIQrcLUiVYc6qESCNNbX8jSJZMzmCWgjdQjKEe-ALOn5lwqWT5xfPKysn6REtsyQlJvl6V-YVKLNedUvGbbBYVOAIADeUV5vmbvSPv4dgFzllq8wFFTMUHnWv9uhN_SbuYioTRM4VW8-4ge-mi5kEjBd3KibvQNgjOE_MF9pquWIn7b_cYKq3O8U2rsgbstHf7Feqd_9ikePOEYYhKy7srFi5-QrrsugBf8CUg7bj7xR5AwxqQRQ',
-  sapiens: 'https://lh3.googleusercontent.com/aida-public/AB6AXuAL34H5SFGAbOnaltlv1EFwnbuL5VRyLcqcOxGmvXIO03DJ8EyRHqGO5uFs61_tq2TpKCYKh9B9FMICGOUwOGd2F24TkXv9wUQmqYR_vy57sGYJZv376N5DuVtkRvihZyxK0IZi_dJVKKlLpOqh76UHWphcm_8GH3BTvjqucEQqOQTkzD6LeL_Zgnv6IEB_TbBhR9n3n6QOXnp1FwTIpqi71tbT0UZRWfeEl9yNudobdLi0kQPZz8Mac9wOVi1-aM5PGXTdz-qy',
-  beingAndTime: 'https://lh3.googleusercontent.com/aida-public/AB6AXuCXzF3cUaVTEgmUlNOgju1RVkldnu2Y9uWlZDCpJMN_vIyZDkulRfDpggCr7xCkGLoTGXmiO2zzVLm6BDLVVE5usI5Hu7jj9ecUQebE0KLI7DwExTzZRR28o-Q1nKRQm6aygZ6a4Wp1ZPA3uJtvAsy-F1Xax8TR85N4KiwC27-gQm7rDvHavjkJq2ft9wUP8UkDnVizZJWERf_13fbQls2Y_pqTOn1DASgePZEJI9u9ynJStrnjh6ja_dcBdc5PwAIip-u8vrbZ',
-  stranger: 'https://lh3.googleusercontent.com/aida-public/AB6AXuCe2lrudRceeCW2-WVLcKsNOHURnW-PQAZxgbcyW6ZXRESuvMB2fPxZtBGrEdT85p9T4AYNFOrcoDzUunYpD3PDC4vRUF4wGlr0vaO_2BImAm_ZTEcN_6BDygmqnnwZq0sQx37c1q9LqgNWhZHbQQuv8Rn868cOIluXjzNQxsbAwapoduzI9679kp9FDBbTaZDWhflObYkoy72JjmmLzqNBS4_CZQsXuU7GHk8PschsLBTZkRyM56MVBq9ocw9v7RolGf0OCRFm',
-  orderOfTime: 'https://lh3.googleusercontent.com/aida-public/AB6AXuA3laTrGZpDgwkRKPJulNpc5uPllelY_A1ao3HRFiHOncpyK7ZBGePDIzZSwrCHTZSsBfjV-8LNywzw4DMpsmPUHDmIyUt4tEN4E4uBlUxgAKZhFYul1OTbiLXwN9ODd6ovEw-jScsFS_N9v_kQMwfCBtNWRJeliYdOdDgRH18XHGgVkMoigoVfAGU3VLIy3tdQTVyOr6Qn1uOEWJfCW2eNuQMQcx3ZHfBFxMdTEn0UBIaI6rl9cWsrDDInHRNB5Ao9G5aZKdwI',
-  giftOfTime: 'https://lh3.googleusercontent.com/aida-public/AB6AXuCk0ZppRTlD_2EvWzs_PNg9fh6IFtjpC7exA8nvYIxxWfm-GSfqb7edfCOoSc7SWwtFUUmKhnP2NIvVTyiqNEw_S1qkyPYJ6FYZYgkrxaIjWfSGZco-qGJonqAUWUqQg4rW_Cwtn8ONFw2xuheI45TO4_mXIp9cr3cfYzaJx_ZZFGXMTA33W1IGk5gCqxz-qwjoke78X-C6BMowAK-3e7q3-b5PtTFiMxzIzYxmyuLsA8rlg6WItD2EEV0S3LOqnVgsLzEQGG_c',
-  powerOfReading: 'https://lh3.googleusercontent.com/aida-public/AB6AXuCP0OC_4umSOG-rbcuMhlC-g86c0U_tAp1vgDopydB17OT_-ICO_9j3VF_aPRaRrfE-z0Cy2xM6LkxrVV1nSt7zvp-jPcSCCUxMth8oo3VP2BIJLqoBMVxdaS5Ck_D0DQB20fOcN4WlbXhxnibzWw2OClFzQoY83LK1wJJncWL4YYk7WAf86auFK9LKe5TXHD785U0AuOAzo5zDbi9H3VnhKFjS0oAxGWj4DaB6saZnWG_IjxBD_3GojtHoxu5Z4dL9KXvRj-kq',
-  zenMotorcycle: 'https://lh3.googleusercontent.com/aida-public/AB6AXuAWpJefbsLL_NmmIDtotw_79fjqO4NQlvehE1j6Eub6kOlenvWfJyuKV5atdGYJwzBc3RuYXCN5lW4mlC0QNj1XgA9V--5Q3KkIT-wJv1Gc_q1v336opzmAzNSxPUY4M-HdXAJQXdoVNxHzMFn0hD0MuehjOGm3EhMg5KRm5oj0y-rY8DejbY3VJ9ci_zLehHn_3tEJl9CQjWHcJe_B5F-i-vjtEI-vx2nkQ44SBDGVUxofF5yyVhinwTUXp6e59T-Wwv_p2OkL',
-  waldenWithLeaves: 'https://lh3.googleusercontent.com/aida-public/AB6AXuCPBSeE7VsjRWg75njHB5GpGb7eiuiJzVJo7bJYaZvdDZEgR230jHS0qVjRE0HmOxhjyOcgBD6C1hM4C0tpifxXw0RKXVyLYrJ2zr2OpR_bZeUfLiQt2iImalwsvox99d8c0td6iijNjFEtGt-2XkVanw1HBnzZgvEZSVJ_u8lnEMms6Ec5l_CNyP52BJwWuconOkegEY4sGaB0Hg_obeycTKyEGbJUsUvnh6opcKhp_tLI4PYE0E84a2BegF_NaQ_rj2tkhNWy',
-  libraryDeco: 'https://lh3.googleusercontent.com/aida-public/AB6AXuBIbadzko4w1UGd9LxVABMCKiTEkHL1-RIraweBEEi-e9dlCbDqeRshLmlUdQXoBP7w1-ldRXgAQo0Pm-TYQnQCj5wzCF-VDaXfEzt8cMgmoBoD7TKHF-kxswEX6m23SeuxFibrrzZu6y1OBhbZWkOdyXR0F3dXqvGNKbfw6eQo0k3tqnYc7GFivamj22qZrLI083nHj5sEnD_t3FxSwDhDfh15gQEW3qej9dlTwNp7QZK5se_n8ayo5fiA8QTnMOY9PgQmifUy'
+  walden: getCoverUrl('walden'),
+  meditations: getCoverUrl('meditations'),
+  sapiens: getCoverUrl('sapiens'),
+  beingAndTime: getCoverUrl('beingAndTime'),
+  stranger: getCoverUrl('stranger'),
+  orderOfTime: getCoverUrl('orderOfTime'),
+  giftOfTime: getCoverUrl('giftOfTime'),
+  powerOfReading: getCoverUrl('powerOfReading'),
+  zenMotorcycle: getCoverUrl('zenMotorcycle'),
+  waldenWithLeaves: getCoverUrl('waldenWithLeaves'),
+  libraryDeco: getCoverUrl('libraryDeco')
 };
 
 export const INITIAL_BOOKS: Book[] = [

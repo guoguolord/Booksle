@@ -22,7 +22,20 @@ import {
   Book,
   Sparkles,
   ExternalLink,
-  Tag
+  Tag,
+  Sun,
+  Moon,
+  Camera,
+  ScanLine,
+  Loader2,
+  Eye,
+  EyeOff,
+  Key,
+  ServerCog,
+  Copy,
+  Save,
+  Filter,
+  ChevronUp
 } from 'lucide-react';
 import {
   Book as BookType,
@@ -35,6 +48,11 @@ import {
   CATEGORIES,
   PLATFORMS
 } from './types';
+import LoginScreen, { BooksleUser } from './LoginScreen';
+import { lookupBookByAI, DEEPSEEK_PRESET, AiConfig, recognizeBookTitleFromImage } from './api/deepseek';
+import { Camera as CapCamera, CameraResultType, CameraSource } from '@capacitor/camera';
+import { BarcodeScanner as CapBarcode, BarcodeFormat } from '@capacitor-mlkit/barcode-scanning';
+import { normalizeImageOrientation, toDataUrl } from './utils/image';
 
 export default function App() {
   // Store synchronizations
@@ -53,18 +71,54 @@ export default function App() {
     return saved ? JSON.parse(saved) : INITIAL_LOCATIONS;
   });
 
+  // Current logged-in user (mock auth, persisted locally)
+  const [user, setUser] = useState<BooksleUser | null>(() => {
+    const saved = localStorage.getItem('booksle_user');
+    return saved ? JSON.parse(saved) : null;
+  });
+
+  // System theme: 'dark' (default, current look) or 'light' (cream)
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    const saved = localStorage.getItem('booksle_theme');
+    return saved === 'light' ? 'light' : 'dark';
+  });
+
   // UI state managers
   const [activeTab, setActiveTab] = useState<'home' | 'add' | 'wishlist' | 'profile'>('home');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'unread' | 'reading' | 'read'>('all');
   const [gridMode, setGridMode] = useState<'grid' | 'list'>('grid');
   const [selectedBookIdForEdit, setSelectedBookIdForEdit] = useState<string | null>(null);
-  
+  const [showLocationPanel, setShowLocationPanel] = useState(false);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [scanBusy, setScanBusy] = useState(false);
+  const [coverRecognitionLoading, setCoverRecognitionLoading] = useState(false);
+
+  // AI model configuration (user-provided, persisted to localStorage)
+  const [aiConfig, setAiConfig] = useState<AiConfig>(() => {
+    const saved = localStorage.getItem('booksle_ai_config');
+    if (saved) {
+      try {
+        return { ...DEEPSEEK_PRESET, ...JSON.parse(saved) } as AiConfig;
+      } catch {
+        return DEEPSEEK_PRESET;
+      }
+    }
+    return DEEPSEEK_PRESET;
+  });
+
   // Dialogs & Modals
   const [showLocationModal, setShowLocationModal] = useState(false);
   const [showQrModal, setShowQrModal] = useState(false);
   const [showShareModal, setShowShareModal] = useState<{ bookTitle: string } | null>(null);
+  const [showCameraPicker, setShowCameraPicker] = useState(false);
+  const [showCategoryPicker, setShowCategoryPicker] = useState(false);
+  const [showFilterPanel, setShowFilterPanel] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
+
+  // Home filters
+  const [locationFilter, setLocationFilter] = useState<string>('all');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
 
   // Form State for Adding/Editing Book
   const [formTitle, setFormTitle] = useState('');
@@ -91,6 +145,20 @@ export default function App() {
   const [wishlistSearch, setWishlistSearch] = useState('');
   const [selectedWishlistBookId, setSelectedWishlistBookId] = useState<string | null>(null);
 
+  // AI config form (working draft — Save writes to aiConfig + localStorage)
+  const [aiConfigDraft, setAiConfigDraft] = useState<AiConfig>(aiConfig);
+  const [aiProviderPreset, setAiProviderPreset] = useState<'deepseek' | 'custom'>(() => {
+    const saved = localStorage.getItem('booksle_ai_config');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (parsed?.baseURL === DEEPSEEK_PRESET.baseURL) return 'deepseek';
+      } catch { /* ignore */ }
+    }
+    return 'custom';
+  });
+  const [aiKeyVisible, setAiKeyVisible] = useState(false);
+
   // Synchronize storage on change
   useEffect(() => {
     localStorage.setItem('booknest_books', JSON.stringify(books));
@@ -104,6 +172,20 @@ export default function App() {
     localStorage.setItem('booknest_locations', JSON.stringify(locations));
   }, [locations]);
 
+  useEffect(() => {
+    if (user) localStorage.setItem('booksle_user', JSON.stringify(user));
+    else localStorage.removeItem('booksle_user');
+  }, [user]);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem('booksle_theme', theme);
+  }, [theme]);
+
+  useEffect(() => {
+    localStorage.setItem('booksle_ai_config', JSON.stringify(aiConfig));
+  }, [aiConfig]);
+
   // Toast auto-dismisser
   const triggerToast = (message: string, type: 'success' | 'error' | 'info' = 'success') => {
     setToast({ message, type });
@@ -115,11 +197,14 @@ export default function App() {
     { label: '深色金叶 (walden)', url: COVERS.walden },
     { label: '植物素雅 (meditations)', url: COVERS.meditations },
     { label: '书脊木纹 (sapiens)', url: COVERS.sapiens },
-    { label: '古典斑驳 (orderOfTime)', url: COVERS.orderOfTime },
     { label: '阳光书房 (beingAndTime)', url: COVERS.beingAndTime },
     { label: '同心年轮 (stranger)', url: COVERS.stranger },
+    { label: '古典斑驳 (orderOfTime)', url: COVERS.orderOfTime },
     { label: '简约叶饰 (giftOfTime)', url: COVERS.giftOfTime },
+    { label: '阅读典藏 (powerOfReading)', url: COVERS.powerOfReading },
     { label: '绿金典藏 (zenMotorcycle)', url: COVERS.zenMotorcycle },
+    { label: '金秋叶饰 (waldenWithLeaves)', url: COVERS.waldenWithLeaves },
+    { label: '古典书阁 (libraryDeco)', url: COVERS.libraryDeco },
   ];
 
   // Calculated stats: how many books in each location
@@ -288,6 +373,138 @@ export default function App() {
     }
   };
 
+  // AI 智能填充：根据当前书名调用配置好的模型自动补全作者/出版社/概要/分类
+  const handleAiFill = async () => {
+    const title = formTitle.trim();
+    if (!title) {
+      triggerToast('请先输入书名', 'error');
+      return;
+    }
+    setAiLoading(true);
+    try {
+      const result = await lookupBookByAI(aiConfig, title);
+      setFormAuthor(result.author);
+      setFormPublisher(result.publisher);
+      setFormSummary(result.summary);
+      if (CATEGORIES.includes(result.category)) setFormCategory(result.category);
+      triggerToast(`AI 已根据《${title}》自动填充`, 'success');
+    } catch (err: any) {
+      triggerToast(err?.message ?? 'AI 填充失败', 'error');
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
+  // 拍/选封面：调起自定义中文选择器，再按需调用相机或相册
+  const handleCameraCapture = async (source: 'camera' | 'photos') => {
+    setShowCameraPicker(false);
+    try {
+      const photo = await CapCamera.getPhoto({
+        quality: 80,
+        resultType: CameraResultType.DataUrl,
+        source: source === 'camera' ? CameraSource.Camera : CameraSource.Photos,
+        allowEditing: false,
+        correctOrientation: true
+      });
+      if (photo.dataUrl) {
+        const normalizedDataUrl = await normalizeImageOrientation(photo.dataUrl, photo.exif);
+        setFormCoverImage(normalizedDataUrl);
+        triggerToast('封面已更新', 'success');
+      }
+    } catch (err: any) {
+      const msg = String(err?.message ?? '');
+      if (msg.includes('User cancelled') || msg.includes('canceled') || msg.includes('No image')) return;
+      triggerToast(`获取图片失败：${msg || '未知错误'}`, 'error');
+    }
+  };
+
+  const handlePickCover = () => {
+    setShowCameraPicker(true);
+  };
+
+  const handleRecognizeTitleFromCover = async () => {
+    if (!formCoverImage?.trim()) {
+      triggerToast('请先拍摄或选择一张封面图片', 'error');
+      return;
+    }
+
+    setCoverRecognitionLoading(true);
+    try {
+      const imageDataUrl = await toDataUrl(formCoverImage);
+      const result = await recognizeBookTitleFromImage(aiConfig, imageDataUrl);
+      if (!result.title) {
+        triggerToast('未能识别出清晰书名，请换一张更清晰的封面照片', 'info');
+        return;
+      }
+      setFormTitle(result.title);
+      triggerToast(`已识别书名：${result.title}`, 'success');
+    } catch (err: any) {
+      triggerToast(err?.message ?? '识别书名失败', 'error');
+    } finally {
+      setCoverRecognitionLoading(false);
+    }
+  };
+
+  // 真实扫码：扫 ISBN 条码，自动填入并尝试 AI 填充
+  const handleRealScan = async () => {
+    setScanBusy(true);
+    try {
+      const perm = await CapBarcode.requestPermissions();
+      if (perm.camera !== 'granted') {
+        triggerToast('需要相机权限才能扫码', 'error');
+        return;
+      }
+      setShowQrModal(false);
+      // 标记本次扫描为 ISBN 模式，让 startScan 的格式偏向 EAN 系列
+      const rawResult = await CapBarcode.startScan({
+        formats: [BarcodeFormat.Ean13, BarcodeFormat.Ean8, BarcodeFormat.UpcA, BarcodeFormat.UpcE]
+      });
+      // The plugin's TS types declare startScan as void, but at runtime it resolves
+      // to { barcodes: Array<{ rawValue: string; format: BarcodeFormat }> }.
+      const result = rawResult as unknown as {
+        barcodes?: Array<{ rawValue?: string; format?: BarcodeFormat }>;
+      };
+      if (!result?.barcodes?.length) {
+        triggerToast('未识别到条码', 'info');
+        return;
+      }
+      const isbn = result.barcodes[0].rawValue?.trim();
+      if (!isbn) {
+        triggerToast('条码内容为空', 'info');
+        return;
+      }
+      setFormTitle(isbn);
+      triggerToast(`已扫到 ISBN：${isbn}，正在尝试 AI 填充...`, 'info');
+      setAiLoading(true);
+      try {
+        const info = await lookupBookByAI(aiConfig, isbn, isbn);
+        if (info.author && info.author !== '未知作者') {
+          setFormAuthor(info.author);
+          setFormPublisher(info.publisher);
+          setFormSummary(info.summary);
+          if (CATEGORIES.includes(info.category)) setFormCategory(info.category);
+          if (info.summary && !info.summary.includes('暂无简介')) {
+            triggerToast(`AI 已根据 ISBN 自动填充《${isbn}》`, 'success');
+          } else {
+            triggerToast('已填入 ISBN，建议补充书名以获得更准确的概要', 'info');
+          }
+        } else {
+          triggerToast('已填入 ISBN，建议补充书名后再次 AI 填充', 'info');
+        }
+      } catch (err: any) {
+        triggerToast(err?.message ?? 'AI 填充失败', 'error');
+      } finally {
+        setAiLoading(false);
+      }
+    } catch (err: any) {
+      const msg = String(err?.message ?? '');
+      if (msg.includes('canceled') || msg.includes('cancelled') || msg.includes('User cancelled')) return;
+      triggerToast(`扫码失败：${msg || '未知错误'}`, 'error');
+    } finally {
+      setScanBusy(false);
+    }
+  };
+
   // Add item to Wishlist (想读清单)
   const handleAddWishlist = (e: React.FormEvent) => {
     e.preventDefault();
@@ -382,7 +599,7 @@ export default function App() {
       triggerToast('系统核心位置「芜湖」和「南京」不能被删除', 'error');
       return;
     }
-    
+
     const count = locationBookCounts[name] || 0;
     if (count > 0) {
       if (!confirm(`地点「${name}」中目前存有 ${count} 本书。删除后，这些书将移除此存放归属。确定要强制删除吗？`)) {
@@ -406,41 +623,110 @@ export default function App() {
     triggerToast(`「${name}」地点已成功销毁`, 'info');
   };
 
+  // Apply a provider preset to the working draft (does NOT save yet)
+  const applyProviderPreset = (preset: 'deepseek' | 'custom') => {
+    setAiProviderPreset(preset);
+    if (preset === 'deepseek') {
+      setAiConfigDraft({
+        baseURL: DEEPSEEK_PRESET.baseURL,
+        apiKey: aiConfigDraft.apiKey,
+        model: DEEPSEEK_PRESET.model
+      });
+    }
+  };
+
+  // Save the AI config (baseURL/model/apiKey) to localStorage
+  const handleSaveAiConfig = () => {
+    const clean: AiConfig = {
+      baseURL: aiConfigDraft.baseURL.trim().replace(/\/+$/, ''),
+      apiKey: aiConfigDraft.apiKey.trim(),
+      model: aiConfigDraft.model.trim()
+    };
+    if (!clean.apiKey) {
+      triggerToast('API Key 不能为空，请填入后再保存。', 'error');
+      return;
+    }
+    if (!clean.baseURL) {
+      triggerToast('服务地址 (Base URL) 不能为空。', 'error');
+      return;
+    }
+    if (!clean.model) {
+      triggerToast('模型名称不能为空。', 'error');
+      return;
+    }
+    setAiConfig(clean);
+    setAiConfigDraft(clean);
+    setAiKeyVisible(false);
+    triggerToast('AI 模型配置已保存', 'success');
+  };
+
+  // Copy the saved API key to clipboard (does not reveal it on screen)
+  const handleCopyApiKey = async () => {
+    const key = aiConfig.apiKey;
+    if (!key) {
+      triggerToast('尚未配置 API Key', 'info');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(key);
+      triggerToast('API Key 已复制到剪贴板', 'success');
+    } catch {
+      triggerToast('复制失败，请重试', 'error');
+    }
+  };
+
   // Filter book collection page
   const filteredBooks = useMemo(() => {
     let result = books;
     if (statusFilter !== 'all') {
       result = result.filter(b => b.status === statusFilter);
     }
+    if (locationFilter !== 'all') {
+      result = result.filter(b => b.locations.includes(locationFilter));
+    }
+    if (categoryFilter !== 'all') {
+      result = result.filter(b => b.category === categoryFilter);
+    }
     if (!searchQuery.trim()) return result;
     const q = searchQuery.toLowerCase();
-    return result.filter(b => 
-      b.title.toLowerCase().includes(q) || 
-      b.author.toLowerCase().includes(q) || 
+    return result.filter(b =>
+      b.title.toLowerCase().includes(q) ||
+      b.author.toLowerCase().includes(q) ||
       (b.publisher && b.publisher.toLowerCase().includes(q)) ||
       b.tags.some(t => t.toLowerCase().includes(q)) ||
       b.category.toLowerCase().includes(q)
     );
-  }, [books, searchQuery, statusFilter]);
+  }, [books, searchQuery, statusFilter, locationFilter, categoryFilter]);
 
   // Split currently reading books
   const currentlyReadingBooks = useMemo(() => {
     return books.filter(b => b.status === 'reading');
   }, [books]);
 
+  // Not logged in → show login screen
+  if (!user) {
+    return <LoginScreen onLogin={setUser} />;
+  }
+
+  const handleLogout = () => {
+    if (confirm('确定要退出登录吗？本地馆藏数据不会被清除。')) {
+      setUser(null);
+    }
+  };
+
   return (
-    <div id="phone-app-frame" className="min-h-screen w-full max-w-md mx-auto flex flex-col bg-[#0a0a0b] font-sans selection:bg-primary-fixed selection:text-on-primary-fixed leading-relaxed transition-all pb-28 relative border-x border-white/5 shadow-[0_0_50px_rgba(0,0,0,0.8)] text-on-surface">
+    <div id="phone-app-frame" className="min-h-screen w-full max-w-md mx-auto flex flex-col bg-background font-sans selection:bg-primary-fixed selection:text-on-primary-fixed leading-relaxed transition-all pb-28 relative border-x border-outline-variant/20 shadow-[0_0_50px_rgba(0,0,0,0.8)] text-on-surface">
       
       {/* Scroll-Aware Sticky Header */}
-      <header className="bg-surface/90 backdrop-blur-md sticky top-0 z-40 transition-shadow duration-300 border-b border-surface-container-high px-4 sm:px-6 py-4">
+      <header className="bg-header-bg backdrop-blur-md sticky top-0 z-40 transition-shadow duration-300 border-b border-surface-container-high px-4 sm:px-6 py-4">
         <div className="max-w-6xl mx-auto flex justify-between items-center">
           <div className="flex items-center gap-3 select-none cursor-pointer" onClick={() => setActiveTab('home')}>
             <div className="w-10 h-10 rounded-xl bg-primary-container text-on-primary-container flex items-center justify-center shadow-inner">
               <BookOpen className="w-5 h-5" />
             </div>
             <div>
-              <h1 className="font-serif text-xl sm:text-2xl font-bold text-primary tracking-tight">Digital Sanctuary</h1>
-              <p className="text-[10px] sm:text-xs font-semibold uppercase tracking-[0.2em] text-secondary">书巢 · 个人图书馆</p>
+              <h1 className="font-serif text-xl sm:text-2xl font-bold text-primary tracking-tight">Booksle</h1>
+              <p className="text-[10px] sm:text-xs font-semibold uppercase tracking-[0.2em] text-secondary">书屿 · 个人图书馆</p>
             </div>
           </div>
 
@@ -495,19 +781,61 @@ export default function App() {
                 )}
               </div>
 
+              {/* Filter Action Bar */}
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  onClick={() => setShowFilterPanel(true)}
+                  className="px-3 py-1.5 rounded-xl bg-surface-container-high text-on-surface-variant hover:text-primary hover:bg-primary-container text-xs font-semibold flex items-center gap-1.5 transition-all active:scale-95 border border-outline-variant/20"
+                >
+                  <Filter className="w-3.5 h-3.5" />
+                  <span>高级筛选</span>
+                  {(locationFilter !== 'all' || categoryFilter !== 'all') && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-secondary"></span>
+                  )}
+                </button>
+
+                {/* Active Filter Tags */}
+                {locationFilter !== 'all' && (
+                  <span className="px-2 py-1 rounded-full bg-primary/10 text-primary text-[10px] font-semibold flex items-center gap-1 border border-primary/20">
+                    <MapPin className="w-3 h-3" />
+                    {locationFilter}
+                    <button onClick={() => setLocationFilter('all')} className="hover:bg-primary/20 rounded-full p-0.5 ml-0.5">
+                      <X className="w-2.5 h-2.5" />
+                    </button>
+                  </span>
+                )}
+                {categoryFilter !== 'all' && (
+                  <span className="px-2 py-1 rounded-full bg-secondary/10 text-secondary text-[10px] font-semibold flex items-center gap-1 border border-secondary/20">
+                    <Tag className="w-3 h-3" />
+                    {categoryFilter}
+                    <button onClick={() => setCategoryFilter('all')} className="hover:bg-secondary/20 rounded-full p-0.5 ml-0.5">
+                      <X className="w-2.5 h-2.5" />
+                    </button>
+                  </span>
+                )}
+                {(locationFilter !== 'all' || categoryFilter !== 'all') && (
+                  <button
+                    onClick={() => { setLocationFilter('all'); setCategoryFilter('all'); }}
+                    className="text-[10px] text-on-surface-variant hover:text-primary font-semibold"
+                  >
+                    清除全部
+                  </button>
+                )}
+              </div>
+
               {/* Reading Status Filter Segmented Controls */}
-              <div id="status-filter-tabs" className="bg-[#141417] p-1.5 rounded-xl border border-white/5 flex gap-1 shadow-sm">
+              <div id="status-filter-tabs" className="bg-surface-container p-1.5 rounded-xl border border-outline-variant/20 flex gap-1 shadow-sm">
                 <button
                   id="filter-all"
                   onClick={() => setStatusFilter('all')}
                   className={`flex-1 py-2 px-1 text-xs font-semibold rounded-lg transition-all duration-300 flex flex-col items-center justify-center gap-1 relative ${
                     statusFilter === 'all'
                       ? 'bg-amber-500/10 text-amber-500 border border-amber-500/20 shadow-[0_2px_10px_rgba(245,158,11,0.1)]'
-                      : 'text-gray-400 hover:text-white hover:bg-white/5 border border-transparent'
+                      : 'text-on-surface-variant hover:text-primary hover:bg-surface-container-high border border-transparent'
                   }`}
                 >
                   <span className="text-[11px] uppercase tracking-wider">全部</span>
-                  <span className={`text-[10px] font-mono px-1.5 rounded-md ${statusFilter === 'all' ? 'bg-amber-500/20 text-amber-500' : 'bg-white/5 text-gray-500'}`}>
+                  <span className={`text-[10px] font-mono px-1.5 rounded-md ${statusFilter === 'all' ? 'bg-amber-500/20 text-amber-500' : 'bg-surface-container-high text-on-surface-variant/70'}`}>
                     {books.length}
                   </span>
                 </button>
@@ -518,11 +846,11 @@ export default function App() {
                   className={`flex-1 py-2 px-1 text-xs font-semibold rounded-lg transition-all duration-300 flex flex-col items-center justify-center gap-1 relative ${
                     statusFilter === 'unread'
                       ? 'bg-amber-500/10 text-amber-500 border border-amber-500/20 shadow-[0_2px_10px_rgba(245,158,11,0.1)]'
-                      : 'text-gray-400 hover:text-white hover:bg-white/5 border border-transparent'
+                      : 'text-on-surface-variant hover:text-primary hover:bg-surface-container-high border border-transparent'
                   }`}
                 >
                   <span className="text-[11px] uppercase tracking-wider font-serif italic">未读</span>
-                  <span className={`text-[10px] font-mono px-1.5 rounded-md ${statusFilter === 'unread' ? 'bg-amber-500/20 text-amber-500' : 'bg-white/5 text-gray-400'}`}>
+                  <span className={`text-[10px] font-mono px-1.5 rounded-md ${statusFilter === 'unread' ? 'bg-amber-500/20 text-amber-500' : 'bg-surface-container-high text-on-surface-variant/70'}`}>
                     {books.filter(b => b.status === 'unread').length}
                   </span>
                 </button>
@@ -533,11 +861,11 @@ export default function App() {
                   className={`flex-1 py-2 px-1 text-xs font-semibold rounded-lg transition-all duration-300 flex flex-col items-center justify-center gap-1 relative ${
                     statusFilter === 'reading'
                       ? 'bg-amber-500/10 text-amber-500 border border-amber-500/20 shadow-[0_2px_10px_rgba(245,158,11,0.1)]'
-                      : 'text-gray-400 hover:text-white hover:bg-white/5 border border-transparent'
+                      : 'text-on-surface-variant hover:text-primary hover:bg-surface-container-high border border-transparent'
                   }`}
                 >
                   <span className="text-[11px] uppercase tracking-wider font-serif italic">在读</span>
-                  <span className={`text-[10px] font-mono px-1.5 rounded-md ${statusFilter === 'reading' ? 'bg-amber-500/20 text-amber-500' : 'bg-white/5 text-gray-400'}`}>
+                  <span className={`text-[10px] font-mono px-1.5 rounded-md ${statusFilter === 'reading' ? 'bg-amber-500/20 text-amber-500' : 'bg-surface-container-high text-on-surface-variant/70'}`}>
                     {books.filter(b => b.status === 'reading').length}
                   </span>
                 </button>
@@ -548,11 +876,11 @@ export default function App() {
                   className={`flex-1 py-2 px-1 text-xs font-semibold rounded-lg transition-all duration-300 flex flex-col items-center justify-center gap-1 relative ${
                     statusFilter === 'read'
                       ? 'bg-amber-500/10 text-amber-500 border border-amber-500/20 shadow-[0_2px_10px_rgba(245,158,11,0.1)]'
-                      : 'text-gray-400 hover:text-white hover:bg-white/5 border border-transparent'
+                      : 'text-on-surface-variant hover:text-primary hover:bg-surface-container-high border border-transparent'
                   }`}
                 >
                   <span className="text-[11px] uppercase tracking-wider font-serif italic">已读</span>
-                  <span className={`text-[10px] font-mono px-1.5 rounded-md ${statusFilter === 'read' ? 'bg-amber-500/20 text-amber-500' : 'bg-white/5 text-gray-400'}`}>
+                  <span className={`text-[10px] font-mono px-1.5 rounded-md ${statusFilter === 'read' ? 'bg-amber-500/20 text-amber-500' : 'bg-surface-container-high text-on-surface-variant/70'}`}>
                     {books.filter(b => b.status === 'read').length}
                   </span>
                 </button>
@@ -697,7 +1025,7 @@ export default function App() {
                               </span>
                             )}
                             {book.status === 'unread' && (
-                              <span className="bg-surface-dim/95 backdrop-blur-sm text-on-surface text-[9px] px-2 py-0.5 rounded-full font-semibold">
+                              <span className="bg-outline-variant/90 backdrop-blur-sm text-on-surface-variant text-[9px] px-2 py-0.5 rounded-full font-semibold">
                                 未读
                               </span>
                             )}
@@ -851,6 +1179,86 @@ export default function App() {
               </div>
             </div>
 
+            {/* Collapsible storage-location management (merged into Add tab) */}
+            <div className="mb-6 bg-surface-container-low/50 rounded-2xl border border-outline-variant/10 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowLocationPanel(s => !s)}
+                className="w-full flex items-center justify-between px-4 py-3 text-left hover:bg-surface-container-low transition-colors"
+              >
+                <span className="flex items-center gap-2 text-sm font-bold text-primary">
+                  <MapPin className="w-4 h-4 text-secondary" />
+                  藏书据点管理
+                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-md bg-surface-container-high text-on-surface-variant">
+                    {locations.length}
+                  </span>
+                </span>
+                <ChevronRight className={`w-4 h-4 text-outline transition-transform ${showLocationPanel ? 'rotate-90' : ''}`} />
+              </button>
+
+              {showLocationPanel && (
+                <div className="px-4 pb-4 pt-1 space-y-2 animate-fadeIn">
+                  <p className="text-[11px] text-outline/80 leading-relaxed">
+                    在此增删改藏书据点，下方表单中的「藏书据点」会同步更新。
+                  </p>
+                  <div className="space-y-2">
+                    {locations.map(loc => {
+                      const count = locationBookCounts[loc.name] || 0;
+                      return (
+                        <div
+                          key={loc.id}
+                          className="flex items-center justify-between bg-surface-container-low rounded-xl px-3 py-2 border border-outline-variant/20"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <MapPin className="w-4 h-4 text-secondary flex-shrink-0" />
+                            <span className="text-sm font-semibold text-on-surface truncate">{loc.name}</span>
+                            <span className="text-[10px] font-mono text-outline">{count} 册</span>
+                          </div>
+                          <div className="flex gap-1 flex-shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const newName = prompt(`编辑该地点名称 (原：${loc.name}) :`, loc.name);
+                                if (newName && newName.trim() && newName.trim() !== loc.name) {
+                                  const cleanNew = newName.trim();
+                                  setLocations(locations.map(l => l.id === loc.id ? { ...l, name: cleanNew } : l));
+                                  setBooks(books.map(bk => ({
+                                    ...bk,
+                                    locations: bk.locations.map(l => l === loc.name ? cleanNew : l)
+                                  })));
+                                  triggerToast(`据点名称已成功更新为「${cleanNew}」`, 'success');
+                                }
+                              }}
+                              className="p-1.5 text-on-surface-variant hover:text-primary hover:bg-surface-container-high rounded-full transition-colors"
+                              title="修改名称"
+                            >
+                              <Edit className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteLocation(loc.id, loc.name)}
+                              className="p-1.5 text-error hover:bg-error-container/30 rounded-full transition-colors"
+                              title="删除据点"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowLocationModal(true)}
+                    className="w-full py-2.5 rounded-xl border border-dashed border-secondary/40 text-secondary hover:bg-secondary/10 text-xs font-bold flex items-center justify-center gap-1 transition-all active:scale-95"
+                  >
+                    <PlusCircle className="w-4 h-4" />
+                    添加全新据点
+                  </button>
+                </div>
+              )}
+            </div>
+
             <form onSubmit={handleSaveBook} className="space-y-6">
               
               {/* Cover Art Selector Row */}
@@ -872,7 +1280,30 @@ export default function App() {
                 </div>
 
                 <div className="md:col-span-8 space-y-4">
-                  <label className="block text-sm font-bold text-primary">精选古典艺术护封集</label>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="block text-sm font-bold text-primary">精选古典艺术护封集</label>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleRecognizeTitleFromCover}
+                        disabled={coverRecognitionLoading}
+                        className="text-[11px] font-bold text-primary hover:text-secondary border border-primary/30 rounded-lg px-2.5 py-1 flex items-center gap-1 active:scale-95 transition-all disabled:opacity-50"
+                        title={'\u4ece\u5f53\u524d\u5c01\u9762\u7167\u7247\u4e2d\u8bc6\u522b\u4e66\u540d'}
+                      >
+                        {coverRecognitionLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ScanLine className="w-3.5 h-3.5" />}
+                        {coverRecognitionLoading ? '\u8bc6\u522b\u4e2d...' : '\u8bc6\u522b\u4e66\u540d'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handlePickCover}
+                        className="text-[11px] font-bold text-secondary hover:text-primary border border-secondary/30 rounded-lg px-2.5 py-1 flex items-center gap-1 active:scale-95 transition-all"
+                        title={'\u62cd\u4e00\u5f20\u5c01\u9762\u6216\u4ece\u76f8\u518c\u9009\u62e9'}
+                      >
+                        <Camera className="w-3.5 h-3.5" />
+                        {'\u62cd/\u9009\u5c01\u9762'}
+                      </button>
+                    </div>
+                  </div>
                   
                   {/* Grid of presets */}
                   <div className="grid grid-cols-4 gap-2">
@@ -896,17 +1327,6 @@ export default function App() {
                       );
                     })}
                   </div>
-
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-semibold text-on-surface-variant/80">或填写外部自定义网络封面 URL</label>
-                    <input
-                      type="url"
-                      placeholder="https://example.com/cover.jpg"
-                      className="w-full px-3 py-2 bg-surface-container-low rounded-lg text-xs border border-outline-variant focus:outline-none focus:border-secondary"
-                      value={formCoverImage}
-                      onChange={(e) => setFormCoverImage(e.target.value)}
-                    />
-                  </div>
                 </div>
 
               </div>
@@ -916,7 +1336,19 @@ export default function App() {
                 
                 {/* Title */}
                 <div className="space-y-1">
-                  <label className="block text-sm font-bold text-primary">图书名称 <span className="text-error">*</span></label>
+                  <div className="flex items-center justify-between">
+                    <label className="block text-sm font-bold text-primary">图书名称 <span className="text-error">*</span></label>
+                    <button
+                      type="button"
+                      onClick={handleAiFill}
+                      disabled={aiLoading}
+                      className="text-[11px] font-bold text-secondary hover:text-primary border border-secondary/30 rounded-lg px-2.5 py-1 flex items-center gap-1 active:scale-95 transition-all disabled:opacity-50"
+                      title="基于当前书名调用 DeepSeek 自动补全作者/出版社/概要/分类"
+                    >
+                      {aiLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                      {aiLoading ? 'AI 思考中…' : 'AI 智能填充'}
+                    </button>
+                  </div>
                   <input
                     type="text"
                     required
@@ -952,18 +1384,17 @@ export default function App() {
                   />
                 </div>
 
-                {/* Category Button Selector */}
+                {/* Category Picker */}
                 <div className="space-y-1">
                   <label className="block text-sm font-bold text-primary">学科分类</label>
-                  <select
-                    className="w-full px-4 py-2.5 bg-surface-container-low border border-outline-variant/40 rounded-xl focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/20 text-sm"
-                    value={formCategory}
-                    onChange={(e) => setFormCategory(e.target.value)}
+                  <button
+                    type="button"
+                    onClick={() => setShowCategoryPicker(true)}
+                    className="w-full px-4 py-2.5 bg-surface-container-low border border-outline-variant/40 rounded-xl focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/20 text-sm text-left flex items-center justify-between group hover:border-primary/50 transition-all"
                   >
-                    {CATEGORIES.map(cat => (
-                      <option key={cat} value={cat}>{cat}</option>
-                    ))}
-                  </select>
+                    <span className="text-on-surface font-medium">{formCategory}</span>
+                    <ChevronUp className="w-4 h-4 text-outline-variant group-hover:text-primary transition-colors rotate-180" />
+                  </button>
                 </div>
 
               </div>
@@ -1001,7 +1432,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={handleAddTag}
-                    className="px-4 py-1.5 bg-primary text-on-primary rounded-xl text-xs font-semibold active:scale-95 transition-all flex items-center gap-1"
+                    className="px-4 py-1.5 bg-primary-container text-on-primary-container border border-primary-container rounded-xl text-xs font-semibold hover:shadow-md active:scale-95 transition-all flex items-center gap-1"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     添加新标
@@ -1085,7 +1516,7 @@ export default function App() {
                             if (st.val === 'read') setFormProgress(100);
                             if (st.val === 'unread') setFormProgress(0);
                           }}
-                          className={`w-full py-2.5 px-3 rounded-xl border text-xs font-semibold text-left transition-all ${isActive ? 'bg-primary text-on-primary border-primary' : 'bg-surface border-outline-variant/30 text-on-surface-variant hover:bg-surface-container'}`}
+                          className={`w-full py-2.5 px-3 rounded-xl border text-xs font-semibold text-left transition-all ${isActive ? 'bg-primary-container text-on-primary-container border-primary-container shadow-sm' : 'bg-surface border-outline-variant/30 text-on-surface-variant hover:bg-surface-container hover:border-primary/30'}`}
                         >
                           {st.label}
                         </button>
@@ -1163,7 +1594,7 @@ export default function App() {
               <div className="pt-4 border-t border-surface-container-high flex gap-3">
                 <button
                   type="submit"
-                  className="flex-grow bg-primary hover:bg-primary-container hover:text-on-primary-container text-on-primary px-6 py-3.5 rounded-full font-bold text-base transition-all duration-300 shadow-md flex items-center justify-center gap-2 active:scale-98"
+                  className="flex-grow bg-primary-container text-on-primary-container border border-primary-container hover:shadow-lg px-6 py-3.5 rounded-full font-bold text-base transition-all duration-300 shadow-sm flex items-center justify-center gap-2 active:scale-98"
                 >
                   <span>💾 保存到书架 Shelf</span>
                 </button>
@@ -1204,7 +1635,7 @@ export default function App() {
                   </div>
                   <button
                     type="submit"
-                    className="bg-primary hover:bg-primary-container hover:text-on-primary-container text-on-primary px-6 rounded-2xl font-semibold text-sm shadow-sm hover:shadow-md transition-all active:scale-95"
+                    className="bg-primary-container text-on-primary-container border border-primary-container hover:shadow-md px-6 rounded-2xl font-semibold text-sm transition-all active:scale-95"
                   >
                     搜索并想读
                   </button>
@@ -1274,7 +1705,7 @@ export default function App() {
                         <div className="flex gap-2">
                           <button
                             onClick={() => handlePromoteWishlistToShelf(wish)}
-                            className="bg-primary/90 text-on-primary hover:bg-primary text-[10px] py-1 px-2.5 rounded-lg active:scale-90 font-bold transition-all flex items-center gap-1 shadow-sm"
+                            className="bg-primary-container text-on-primary-container border border-primary-container hover:shadow-sm text-[10px] py-1 px-2.5 rounded-lg active:scale-90 font-bold transition-all flex items-center gap-1"
                             title="把书移入物理书架中"
                           >
                             <Check className="w-3 h-3" />
@@ -1297,30 +1728,44 @@ export default function App() {
           </div>
         )}
 
-        {/* TAB 4: Storage Locations Management / Stats / Profile */}
+        {/* TAB 4: 我的 (Profile / Settings) */}
         {activeTab === 'profile' && (
           <div className="space-y-6 animate-fadeIn duration-500 max-w-4xl mx-auto">
-            
-            {/* Header intro info */}
+
+            {/* User profile card */}
             <section className="bg-surface-container-low rounded-3xl p-6 border border-outline-variant/20 shadow-sm relative overflow-hidden">
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div className="space-y-2">
-                  <h2 className="font-serif text-xl sm:text-2xl font-bold text-primary">管理你的书巢</h2>
-                  <p className="text-xs sm:text-sm text-on-surface-variant/70 max-w-xl leading-relaxed">
-                    为每一本藏书寻找归宿，在宁静的角落里编织智慧的网。在这里，管理您的物理存储、查看图书多地点存储分布，并获取统计。
+              <div className="flex items-center gap-4">
+                <div className="w-16 h-16 rounded-full bg-primary-container text-on-primary-container flex items-center justify-center shadow-inner flex-shrink-0">
+                  <span className="font-serif text-2xl font-bold">
+                    {user.avatar}
+                  </span>
+                </div>
+                <div className="min-w-0 flex-grow">
+                  <h2 className="font-serif text-xl font-bold text-primary truncate">{user.nickname}</h2>
+                  <p className="text-xs text-on-surface-variant/70 mt-1 truncate">
+                    {user.provider === 'wechat' ? '微信登录' : `手机号 ${user.phone}`}
                   </p>
+                  <span className="inline-flex items-center gap-1 mt-2 text-[10px] font-bold px-2 py-0.5 rounded-full bg-secondary/10 text-secondary border border-secondary/20">
+                    <Sparkles className="w-3 h-3" />
+                    {user.provider === 'wechat' ? '微信书友' : '已认证书友'}
+                  </span>
                 </div>
                 <button
-                  onClick={() => setShowLocationModal(true)}
-                  className="bg-primary text-on-primary hover:bg-primary-container hover:text-on-primary-container px-5 py-2.5 rounded-full font-bold text-sm tracking-wide shadow-md active:scale-95 transition-all flex items-center gap-1.5 self-start md:self-auto"
+                  onClick={handleLogout}
+                  className="px-3 py-2 rounded-full text-xs font-bold bg-surface-container-high text-on-surface-variant hover:bg-error-container/30 hover:text-error transition-all active:scale-95 flex-shrink-0"
                 >
-                  <PlusCircle className="w-4 h-4" />
-                  <span>添加存放据点</span>
+                  退出登录
                 </button>
               </div>
+            </section>
 
-              {/* Miniature Overall Stats Box */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-6 pt-5 border-t border-surface-container-highest">
+            {/* Collection stats */}
+            <section className="bg-surface-container-low rounded-3xl p-6 border border-outline-variant/20 shadow-sm">
+              <div className="flex items-center gap-2 mb-4">
+                <span className="w-1.5 h-5 bg-primary rounded-full" />
+                <h3 className="font-serif text-base font-bold text-primary">馆藏统计</h3>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                 <div className="text-center bg-surface-container-lowest p-3 rounded-2xl book-card-shadow border border-outline-variant/10">
                   <span className="text-2xl font-mono font-bold text-primary">{books.length}</span>
                   <p className="text-[10px] text-outline font-bold uppercase mt-1">馆藏总册</p>
@@ -1332,7 +1777,7 @@ export default function App() {
                   <p className="text-[10px] text-outline font-bold uppercase mt-1">在读经典</p>
                 </div>
                 <div className="text-center bg-surface-container-lowest p-3 rounded-2xl book-card-shadow border border-outline-variant/10">
-                  <span className="text-2xl font-mono font-bold text-[#45443f]">
+                  <span className="text-2xl font-mono font-bold text-on-surface-variant">
                     {books.filter(b => b.status === 'read').length}
                   </span>
                   <p className="text-[10px] text-outline font-bold uppercase mt-1">攻读毕本</p>
@@ -1346,79 +1791,195 @@ export default function App() {
               </div>
             </section>
 
-            {/* List of Locations */}
-            <div className="space-y-3">
-              <h3 className="text-sm font-bold text-primary tracking-wide uppercase px-1">活跃物理分布 据点列表</h3>
-              
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {locations.map((loc) => {
-                  const count = locationBookCounts[loc.name] || 0;
-                  return (
-                    <div
-                      key={loc.id}
-                      className="bg-surface-container-low rounded-2xl p-4 flex items-center justify-between border border-outline-variant/20 hover:border-primary/20 book-card-shadow hover:bg-surface-container transition-all"
+            {/* Settings / About */}
+            <section className="bg-surface-container-low rounded-3xl border border-outline-variant/20 shadow-sm overflow-hidden">
+              <div className="flex items-center gap-2 px-6 pt-5 pb-3">
+                <span className="w-1.5 h-5 bg-secondary rounded-full" />
+                <h3 className="font-serif text-base font-bold text-primary">设置 / 关于</h3>
+              </div>
+              <div className="divide-y divide-surface-container-high">
+                <div className="w-full flex items-center justify-between px-6 py-4">
+                  <span className="flex items-center gap-3 text-sm text-on-surface">
+                    {theme === 'dark' ? <Moon className="w-4 h-4 text-secondary" /> : <Sun className="w-4 h-4 text-secondary" />}
+                    系统模式
+                  </span>
+                  <div className="flex bg-surface-container-high p-1 rounded-lg gap-1">
+                    <button
+                      onClick={() => setTheme('light')}
+                      className={`px-3 py-1 rounded-md text-xs font-bold transition-all flex items-center gap-1 ${theme === 'light' ? 'bg-surface text-primary shadow-sm' : 'text-on-surface-variant/60 hover:text-primary'}`}
                     >
-                      <div className="flex items-center gap-3">
-                        <div className="w-11 h-11 bg-primary-fixed text-primary rounded-xl flex items-center justify-center">
-                          <MapPin className="w-5 h-5 text-primary" />
-                        </div>
-                        <div>
-                          <h4 className="font-serif font-bold text-on-surface text-base">{loc.name}</h4>
-                          <p className="text-[11px] text-outline font-mono font-semibold">{count} 册馆藏图书</p>
-                        </div>
-                      </div>
+                      <Sun className="w-3 h-3" />
+                      浅色
+                    </button>
+                    <button
+                      onClick={() => setTheme('dark')}
+                      className={`px-3 py-1 rounded-md text-xs font-bold transition-all flex items-center gap-1 ${theme === 'dark' ? 'bg-surface text-primary shadow-sm' : 'text-on-surface-variant/60 hover:text-primary'}`}
+                    >
+                      <Moon className="w-3 h-3" />
+                      深色
+                    </button>
+                  </div>
+                </div>
 
-                      <div className="flex gap-1.5">
-                        <button
-                          onClick={() => {
-                            const newName = prompt(`编辑该地点名称 (原：${loc.name}) :`, loc.name);
-                            if (newName && newName.trim() && newName.trim() !== loc.name) {
-                              const cleanNew = newName.trim();
-                              // Update locations name
-                              setLocations(locations.map(l => l.id === loc.id ? { ...l, name: cleanNew } : l));
-                              // Update books references as well
-                              setBooks(books.map(bk => ({
-                                ...bk,
-                                locations: bk.locations.map(l => l === loc.name ? cleanNew : l)
-                              })));
-                              triggerToast(`据点名称已成功更新为「${cleanNew}」`, 'success');
-                            }
-                          }}
-                          className="p-2 text-on-surface-variant hover:text-primary hover:bg-surface-container-high rounded-full transition-colors"
-                          title="修改名称"
-                        >
-                          <Edit className="w-4 h-4" />
-                        </button>
-                        <button
-                          onClick={() => handleDeleteLocation(loc.id, loc.name)}
-                          className="p-2 text-error hover:bg-error-container/30 rounded-full transition-colors"
-                          title="删除据点"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
+                {/* AI 模型配置 (OpenAI 兼容) */}
+                <div className="w-full px-6 py-5 space-y-4">
+                  <div className="flex items-center gap-2">
+                    <ServerCog className="w-4 h-4 text-secondary" />
+                    <span className="text-sm font-bold text-on-surface">AI 模型配置</span>
+                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-md bg-surface-container-high text-on-surface-variant">
+                      OpenAI 兼容
+                    </span>
+                    {aiConfig.apiKey && (
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-secondary/15 text-secondary">
+                        已配置
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Provider preset */}
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-semibold text-on-surface-variant/80">服务商预设</label>
+                    <div className="flex bg-surface-container-high p-1 rounded-lg gap-1">
+                      <button
+                        onClick={() => applyProviderPreset('deepseek')}
+                        className={`flex-1 py-1.5 rounded-md text-xs font-bold transition-all ${aiProviderPreset === 'deepseek' ? 'bg-surface text-primary shadow-sm' : 'text-on-surface-variant/60 hover:text-primary'}`}
+                      >
+                        DeepSeek
+                      </button>
+                      <button
+                        onClick={() => applyProviderPreset('custom')}
+                        className={`flex-1 py-1.5 rounded-md text-xs font-bold transition-all ${aiProviderPreset === 'custom' ? 'bg-surface text-primary shadow-sm' : 'text-on-surface-variant/60 hover:text-primary'}`}
+                      >
+                        自定义 (OpenAI 兼容)
+                      </button>
                     </div>
-                  );
-                })}
-              </div>
-            </div>
+                    <p className="text-[10px] text-outline/80 leading-relaxed">
+                      选择「自定义」可填入任何兼容 OpenAI Chat Completions 规范的服务 (如 OpenAI、月之暗面、智谱等)。
+                    </p>
+                  </div>
 
-            {/* Breathtaking Serene Decorative Image Quote Block */}
-            <div className="relative w-full h-56 rounded-3xl overflow-hidden group shadow-lg border border-outline-variant/10">
-              <img
-                src={COVERS.libraryDeco}
-                alt="Library Atmosphere"
-                className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-102"
-                referrerPolicy="no-referrer"
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-primary/65 via-primary/30 to-transparent"></div>
-              <div className="absolute bottom-6 left-6 right-6 text-on-primary">
-                <span className="text-[10px] tracking-[0.2em] font-bold uppercase text-on-primary-container font-mono">SANCTUARY MEMENTO</span>
-                <p className="font-serif text-lg sm:text-xl italic mt-1.5 leading-relaxed font-semibold">
-                  “ 书籍是屹立在时间汪洋大海中的灯塔。每一个安顿它们的角落，都在默写人生的编年史。”
-                </p>
+                  {/* Base URL */}
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-semibold text-on-surface-variant/80">服务地址 (Base URL)</label>
+                    <input
+                      type="text"
+                      placeholder="https://api.deepseek.com"
+                      className="w-full px-3 py-2 bg-surface-container-low border border-outline-variant/40 rounded-lg text-xs font-mono focus:outline-none focus:border-primary"
+                      value={aiConfigDraft.baseURL}
+                      onChange={(e) => {
+                        setAiConfigDraft({ ...aiConfigDraft, baseURL: e.target.value });
+                        setAiProviderPreset('custom');
+                      }}
+                    />
+                  </div>
+
+                  {/* Model */}
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-semibold text-on-surface-variant/80">模型名称 (Model)</label>
+                    <input
+                      type="text"
+                      placeholder="例如 deepseek-chat / gpt-4o-mini / moonshot-v1-8k"
+                      className="w-full px-3 py-2 bg-surface-container-low border border-outline-variant/40 rounded-lg text-xs font-mono focus:outline-none focus:border-primary"
+                      value={aiConfigDraft.model}
+                      onChange={(e) => setAiConfigDraft({ ...aiConfigDraft, model: e.target.value })}
+                    />
+                  </div>
+
+                  {/* API Key (masked, paste-to-overwrite) */}
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-semibold text-on-surface-variant/80 flex items-center gap-1">
+                      <Key className="w-3 h-3" />
+                      API Key
+                      <span className="text-[10px] font-mono text-outline/70 ml-1">
+                        {aiConfigDraft.apiKey
+                          ? `已配置 (${aiConfigDraft.apiKey.length} 位)`
+                          : '未配置'}
+                      </span>
+                    </label>
+                    <div className="flex gap-1.5">
+                      <div className="relative flex-grow">
+                        <input
+                          type={aiKeyVisible ? 'text' : 'password'}
+                          autoComplete="off"
+                          spellCheck={false}
+                          placeholder="粘贴你的 API Key 以覆盖当前配置"
+                          className="w-full px-3 py-2 pr-9 bg-surface-container-low border border-outline-variant/40 rounded-lg text-xs font-mono focus:outline-none focus:border-primary"
+                          value={aiConfigDraft.apiKey}
+                          onChange={(e) => setAiConfigDraft({ ...aiConfigDraft, apiKey: e.target.value })}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setAiKeyVisible(v => !v)}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-on-surface-variant hover:text-primary p-1"
+                          title={aiKeyVisible ? '隐藏 API Key' : '临时显示 API Key (核对用)'}
+                        >
+                          {aiKeyVisible ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleCopyApiKey}
+                        disabled={!aiConfig.apiKey}
+                        className="px-2.5 py-2 bg-surface-container-high hover:bg-secondary/15 text-on-surface-variant hover:text-secondary rounded-lg text-[11px] font-bold flex items-center gap-1 active:scale-95 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                        title="复制已保存的 API Key (不显示在屏幕上)"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        复制
+                      </button>
+                    </div>
+                    <p className="text-[10px] text-outline/80 leading-relaxed">
+                      API Key 仅保存在本机 localStorage 中，不会以明文显示。可点击「复制」获取当前已保存的 Key。
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleSaveAiConfig}
+                    className="w-full bg-primary-container text-on-primary-container border border-primary-container hover:shadow-md py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 active:scale-95 transition-all"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    保存配置
+                  </button>
+                </div>
+                <button
+                  onClick={() => {
+                    if (confirm('将清空本机所有馆藏、心愿与据点数据，且无法恢复。确定继续吗？')) {
+                      localStorage.removeItem('booknest_books');
+                      localStorage.removeItem('booknest_wishlist');
+                      localStorage.removeItem('booknest_locations');
+                      setBooks(INITIAL_BOOKS);
+                      setWishlist(INITIAL_WISHLIST);
+                      setLocations(INITIAL_LOCATIONS);
+                      triggerToast('本地数据已重置为初始状态', 'info');
+                    }
+                  }}
+                  className="w-full flex items-center justify-between px-6 py-4 hover:bg-surface-container transition-colors text-left"
+                >
+                  <span className="flex items-center gap-3 text-sm text-on-surface">
+                    <Trash2 className="w-4 h-4 text-error" />
+                    清空本地数据
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-outline/50" />
+                </button>
+                <button
+                  onClick={() => triggerToast('书屿 Booksle · 个人图书馆。为每一本书寻找归宿。', 'info')}
+                  className="w-full flex items-center justify-between px-6 py-4 hover:bg-surface-container transition-colors text-left"
+                >
+                  <span className="flex items-center gap-3 text-sm text-on-surface">
+                    <Book className="w-4 h-4 text-secondary" />
+                    关于书屿
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-outline/50" />
+                </button>
+                <div className="w-full flex items-center justify-between px-6 py-4">
+                  <span className="flex items-center gap-3 text-sm text-on-surface-variant">
+                    <Tag className="w-4 h-4 text-outline" />
+                    应用版本
+                  </span>
+                  <span className="text-xs font-mono text-outline">Booksle 1.0.0</span>
+                </div>
               </div>
-            </div>
+            </section>
 
           </div>
         )}
@@ -1426,16 +1987,16 @@ export default function App() {
       </main>
 
       {/* UNIFIED HORIZONTAL BOTTOM NAVBAR (Sleek Mobile App Style) */}
-      <nav id="app-bottom-nav" className="fixed bottom-4 left-1/2 -translate-x-1/2 w-[92%] max-w-sm z-50 flex justify-around items-center px-2 py-2 bg-[#0f0f12]/90 backdrop-blur-xl border border-white/10 rounded-2xl shadow-[0_8px_32px_rgba(0,0,0,0.6)]">
+      <nav id="app-bottom-nav" className="fixed bottom-4 left-1/2 -translate-x-1/2 w-[92%] max-w-sm z-50 flex justify-around items-center px-2 py-2 bg-nav-bg backdrop-blur-xl border border-outline-variant/30 rounded-2xl shadow-[0_8px_32px_rgba(0,0,0,0.6)]">
         
         {/* Nav Home */}
         <button
           id="nav-tab-home"
           onClick={() => setActiveTab('home')}
-          className={`flex flex-col items-center justify-center flex-1 py-1 px-1 rounded-xl transition-all duration-300 relative ${activeTab === 'home' ? 'text-amber-500 scale-102' : 'text-gray-400 hover:text-white'}`}
+          className={`flex flex-col items-center justify-center flex-1 py-1 px-1 rounded-xl transition-all duration-300 relative ${activeTab === 'home' ? 'text-amber-500 scale-102' : 'text-on-surface-variant hover:text-primary'}`}
         >
           <HomeIcon className="w-5 h-5" />
-          <span className="text-[9px] font-bold mt-1 font-serif italic">Home</span>
+          <span className="text-[9px] font-bold mt-1 font-serif italic">首页</span>
           {activeTab === 'home' && (
             <span className="absolute bottom-0 w-1 h-1 rounded-full bg-amber-500"></span>
           )}
@@ -1448,10 +2009,10 @@ export default function App() {
             resetForm();
             setActiveTab('add');
           }}
-          className={`flex flex-col items-center justify-center flex-1 py-1 px-1 rounded-xl transition-all duration-300 relative ${activeTab === 'add' ? 'text-amber-500 scale-102' : 'text-gray-400 hover:text-white'}`}
+          className={`flex flex-col items-center justify-center flex-1 py-1 px-1 rounded-xl transition-all duration-300 relative ${activeTab === 'add' ? 'text-amber-500 scale-102' : 'text-on-surface-variant hover:text-primary'}`}
         >
           <Plus className="w-5 h-5" />
-          <span className="text-[9px] font-bold mt-1 font-serif italic">Add</span>
+          <span className="text-[9px] font-bold mt-1 font-serif italic">添加</span>
           {activeTab === 'add' && (
             <span className="absolute bottom-0 w-1 h-1 rounded-full bg-amber-500"></span>
           )}
@@ -1461,10 +2022,10 @@ export default function App() {
         <button
           id="nav-tab-wishlist"
           onClick={() => setActiveTab('wishlist')}
-          className={`flex flex-col items-center justify-center flex-1 py-1 px-1 rounded-xl transition-all duration-300 relative ${activeTab === 'wishlist' ? 'text-amber-500 scale-102' : 'text-gray-400 hover:text-white'}`}
+          className={`flex flex-col items-center justify-center flex-1 py-1 px-1 rounded-xl transition-all duration-300 relative ${activeTab === 'wishlist' ? 'text-amber-500 scale-102' : 'text-on-surface-variant hover:text-primary'}`}
         >
           <Bookmark className="w-5 h-5" />
-          <span className="text-[9px] font-bold mt-1 font-serif italic">Wishlist</span>
+          <span className="text-[9px] font-bold mt-1 font-serif italic">心愿</span>
           {activeTab === 'wishlist' && (
             <span className="absolute bottom-0 w-1 h-1 rounded-full bg-amber-500"></span>
           )}
@@ -1474,10 +2035,10 @@ export default function App() {
         <button
           id="nav-tab-profile"
           onClick={() => setActiveTab('profile')}
-          className={`flex flex-col items-center justify-center flex-1 py-1 px-1 rounded-xl transition-all duration-300 relative ${activeTab === 'profile' ? 'text-amber-500 scale-102' : 'text-gray-400 hover:text-white'}`}
+          className={`flex flex-col items-center justify-center flex-1 py-1 px-1 rounded-xl transition-all duration-300 relative ${activeTab === 'profile' ? 'text-amber-500 scale-102' : 'text-on-surface-variant hover:text-primary'}`}
         >
           <User className="w-5 h-5" />
-          <span className="text-[9px] font-bold mt-1 font-serif italic">Location</span>
+          <span className="text-[9px] font-bold mt-1 font-serif italic">我的</span>
           {activeTab === 'profile' && (
             <span className="absolute bottom-0 w-1 h-1 rounded-full bg-amber-500"></span>
           )}
@@ -1538,7 +2099,7 @@ export default function App() {
 
               <button
                 type="submit"
-                className="w-full bg-primary hover:bg-primary-container text-on-primary hover:text-on-primary-container py-2.5 rounded-xl text-xs font-bold transition-all shadow-sm active:scale-95 duration-100"
+                className="w-full bg-primary-container text-on-primary-container border border-primary-container hover:shadow-md py-2.5 rounded-xl text-xs font-bold transition-all active:scale-95 duration-100"
               >
                 确定创建
               </button>
@@ -1554,7 +2115,7 @@ export default function App() {
             <div className="flex justify-between items-center pb-3 border-b border-surface-container-high">
               <h3 className="font-serif text-base font-bold text-primary flex items-center gap-1.5">
                 <QrCode className="text-secondary w-5 h-5" />
-                <span>虚拟书本条形码/ISBN扫码器</span>
+                <span>书本条形码 / ISBN 扫码器</span>
               </h3>
               <button
                 onClick={() => setShowQrModal(false)}
@@ -1570,14 +2131,25 @@ export default function App() {
                 <QrCode className="w-12 h-12 text-secondary/35" />
               </div>
               <div className="space-y-1">
-                <p className="text-sm font-bold text-primary">扫描或预加载已有经典数据</p>
+                <p className="text-sm font-bold text-primary">扫描 ISBN 条码 或 预加载演示数据</p>
                 <p className="text-xs text-outline/85 leading-normal max-w-sm mx-auto">
-                  在真实环境中，您可以使用智能设备镜头来扫取物理图书ISBN。在这里，我们为您提供了模拟的预定义热点，点击一键录入。
+                  点击「扫描 ISBN 条码（真实相机）」会用手机相机扫书本背后的条码，并自动调用 AI 补全信息。下方为预置的演示数据，便于快速体验。
                 </p>
               </div>
             </div>
 
             <div className="grid grid-cols-1 gap-2">
+              <button
+                onClick={handleRealScan}
+                disabled={scanBusy}
+                className="w-full py-2.5 px-3 bg-secondary/15 hover:bg-secondary text-secondary hover:text-white border border-secondary/40 text-xs font-bold rounded-xl transition-all text-left flex justify-between items-center disabled:opacity-60"
+              >
+                <span className="flex items-center gap-1.5">
+                  {scanBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ScanLine className="w-3.5 h-3.5" />}
+                  扫描 ISBN 条码（真实相机）
+                </span>
+                <span className="text-[10px] opacity-60">相机 &rarr;</span>
+              </button>
               <button
                 onClick={() => handleSimulatedScan('order')}
                 className="w-full py-2.5 px-3 bg-primary/5 hover:bg-primary text-primary hover:text-on-primary border border-primary/20 text-xs font-bold rounded-xl transition-all text-left flex justify-between items-center"
@@ -1621,14 +2193,230 @@ export default function App() {
 
             <button
               onClick={() => {
-                navigator.clipboard.writeText(`我在书巢【Digital Sanctuary】收藏并开始阅读了新书《${showShareModal.bookTitle}》，快来和我一起共享藏书吧！`);
+                navigator.clipboard.writeText(`我在书屿【Booksle】收藏并开始阅读了新书《${showShareModal.bookTitle}》，快来和我一起共享藏书吧！`);
                 setShowShareModal(null);
                 triggerToast('流转语已成功拷贝至系统剪贴板', 'success');
               }}
-              className="w-full bg-primary text-on-primary py-2 rounded-xl text-xs font-bold hover:opacity-90 transition-opacity active:scale-95"
+              className="w-full bg-primary-container text-on-primary-container border border-primary-container hover:shadow-md py-2 rounded-xl text-xs font-bold transition-all active:scale-95"
             >
               一键拷贝并关闭
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 4: CHINESE CAMERA / PHOTOS PICKER */}
+      {showCameraPicker && (
+        <div className="fixed inset-0 z-50 bg-primary/30 backdrop-blur-sm flex items-end sm:items-center justify-center p-4 animate-fadeIn">
+          <div className="bg-surface rounded-3xl w-full max-w-sm shadow-2xl border border-outline-variant/30 animate-scaleUp overflow-hidden">
+            <div className="px-6 pt-5 pb-3 border-b border-surface-container-high">
+              <h3 className="font-serif text-base font-bold text-primary flex items-center gap-1.5">
+                <Camera className="w-5 h-5 text-secondary" />
+                <span>选择封面图片来源</span>
+              </h3>
+              <p className="text-[11px] text-on-surface-variant/70 mt-1">请选择获取图片的方式</p>
+            </div>
+
+            <div className="p-3 space-y-2">
+              <button
+                type="button"
+                onClick={() => handleCameraCapture('camera')}
+                className="w-full flex items-center gap-3 px-4 py-3.5 bg-surface-container-low hover:bg-secondary/10 rounded-2xl border border-outline-variant/30 hover:border-secondary/40 transition-all text-left active:scale-[0.98]"
+              >
+                <div className="w-10 h-10 rounded-full bg-secondary/15 text-secondary flex items-center justify-center flex-shrink-0">
+                  <Camera className="w-5 h-5" />
+                </div>
+                <div className="flex-grow min-w-0">
+                  <p className="text-sm font-bold text-on-surface">拍照</p>
+                  <p className="text-[10px] text-on-surface-variant/70 mt-0.5">调用相机拍摄当前图书封面</p>
+                </div>
+                <ChevronRight className="w-4 h-4 text-outline/50 flex-shrink-0" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleCameraCapture('photos')}
+                className="w-full flex items-center gap-3 px-4 py-3.5 bg-surface-container-low hover:bg-primary/10 rounded-2xl border border-outline-variant/30 hover:border-primary/40 transition-all text-left active:scale-[0.98]"
+              >
+                <div className="w-10 h-10 rounded-full bg-primary/15 text-primary flex items-center justify-center flex-shrink-0">
+                  <Grid className="w-5 h-5" />
+                </div>
+                <div className="flex-grow min-w-0">
+                  <p className="text-sm font-bold text-on-surface">从相册选择</p>
+                  <p className="text-[10px] text-on-surface-variant/70 mt-0.5">从手机相册中挑选一张现有图片</p>
+                </div>
+                <ChevronRight className="w-4 h-4 text-outline/50 flex-shrink-0" />
+              </button>
+            </div>
+
+            <div className="p-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowCameraPicker(false)}
+                className="w-full py-2.5 bg-surface-container-high hover:bg-surface-container-highest text-on-surface-variant rounded-2xl text-xs font-bold transition-colors active:scale-95"
+              >
+                取消
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 5: CATEGORY PICKER — Bottom Sheet Style */}
+      {showCategoryPicker && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-end justify-center animate-fadeIn" onClick={() => setShowCategoryPicker(false)}>
+          <div
+            className="bg-surface rounded-t-3xl w-full max-w-md shadow-2xl border-t border-outline-variant/20 animate-slideUp max-h-[70vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-4 pb-2 border-b border-surface-container-high">
+              <div className="w-12 h-1 bg-outline-variant/30 rounded-full mx-auto mb-3"></div>
+              <h3 className="font-serif text-lg font-bold text-primary text-center">选择学科分类</h3>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-3 space-y-1">
+              {CATEGORIES.map(cat => {
+                const isSelected = formCategory === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => {
+                      setFormCategory(cat);
+                      setShowCategoryPicker(false);
+                    }}
+                    className={`w-full px-4 py-3.5 rounded-2xl text-sm font-semibold transition-all flex items-center justify-between ${
+                      isSelected
+                        ? 'bg-primary/10 text-primary border border-primary/20 shadow-sm'
+                        : 'bg-surface-container-low text-on-surface-variant hover:bg-surface-container hover:text-on-surface border border-transparent'
+                    }`}
+                  >
+                    <span>{cat}</span>
+                    {isSelected && <Check className="w-4.5 h-4.5 text-primary" />}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="p-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowCategoryPicker(false)}
+                className="w-full py-3 bg-surface-container-high hover:bg-surface-container-highest text-on-surface-variant rounded-2xl text-sm font-bold transition-colors active:scale-95"
+              >
+                取消
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 6: FILTER PANEL — Advanced Filters */}
+      {showFilterPanel && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-end justify-center animate-fadeIn" onClick={() => setShowFilterPanel(false)}>
+          <div
+            className="bg-surface rounded-t-3xl w-full max-w-md shadow-2xl border-t border-outline-variant/20 animate-slideUp max-h-[80vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-4 pb-2 border-b border-surface-container-high">
+              <div className="w-12 h-1 bg-outline-variant/30 rounded-full mx-auto mb-3"></div>
+              <div className="flex items-center justify-between">
+                <h3 className="font-serif text-lg font-bold text-primary">筛选馆藏</h3>
+                <button
+                  onClick={() => { setLocationFilter('all'); setCategoryFilter('all'); }}
+                  className="text-xs text-secondary font-semibold hover:underline"
+                >
+                  重置全部
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-6">
+              {/* Location Filter */}
+              <div className="space-y-3">
+                <label className="text-xs font-bold text-primary uppercase tracking-wider flex items-center gap-1.5">
+                  <MapPin className="w-3.5 h-3.5" />
+                  藏书地点
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    onClick={() => setLocationFilter('all')}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all ${
+                      locationFilter === 'all'
+                        ? 'bg-primary-container text-on-primary-container border border-primary-container shadow-sm'
+                        : 'bg-surface-container-high text-on-surface-variant hover:bg-primary-container hover:text-on-primary-container'
+                    }`}
+                  >
+                    全部地点
+                  </button>
+                  {locations.map(loc => {
+                    const count = books.filter(b => b.locations.includes(loc.name)).length;
+                    return (
+                      <button
+                        key={loc.id}
+                        onClick={() => setLocationFilter(loc.name)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all flex items-center gap-1.5 ${
+                          locationFilter === loc.name
+                            ? 'bg-primary-container text-on-primary-container border border-primary-container shadow-sm'
+                            : 'bg-surface-container-high text-on-surface-variant hover:bg-primary-container hover:text-on-primary-container'
+                        }`}
+                      >
+                        {loc.name}
+                        <span className="opacity-60">({count})</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Category Filter */}
+              <div className="space-y-3">
+                <label className="text-xs font-bold text-primary uppercase tracking-wider flex items-center gap-1.5">
+                  <Tag className="w-3.5 h-3.5" />
+                  学科分类
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    onClick={() => setCategoryFilter('all')}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all ${
+                      categoryFilter === 'all'
+                        ? 'bg-secondary text-on-secondary shadow-sm'
+                        : 'bg-surface-container-high text-on-surface-variant hover:bg-secondary/10 hover:text-secondary'
+                    }`}
+                  >
+                    全部分类
+                  </button>
+                  {CATEGORIES.map(cat => {
+                    const count = books.filter(b => b.category === cat).length;
+                    return (
+                      <button
+                        key={cat}
+                        onClick={() => setCategoryFilter(cat)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all flex items-center gap-1.5 ${
+                          categoryFilter === cat
+                            ? 'bg-secondary text-on-secondary shadow-sm'
+                            : 'bg-surface-container-high text-on-surface-variant hover:bg-secondary/10 hover:text-secondary'
+                        }`}
+                      >
+                        {cat}
+                        <span className="opacity-60">({count})</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            <div className="p-4 pt-3 border-t border-surface-container-high">
+              <button
+                type="button"
+                onClick={() => setShowFilterPanel(false)}
+                className="w-full py-3 bg-primary-container text-on-primary-container border border-primary-container hover:shadow-md rounded-2xl text-sm font-bold transition-all active:scale-95 flex items-center justify-center gap-2"
+              >
+                <Check className="w-4 h-4" />
+                查看 {filteredBooks.length} 本藏书
+              </button>
+            </div>
           </div>
         </div>
       )}
